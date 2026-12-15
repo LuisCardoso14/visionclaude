@@ -1,0 +1,69 @@
+name: Compilar IPA (sem assinatura)
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: Bundle ID (tem de bater com o registado na Meta)
+        default: com.luiscardoso.claudevision
+      team_id:
+        description: Team ID da equipa pessoal Apple (vazio = deixa o do autor)
+        default: ""
+      meta_app_id:
+        description: MetaAppID do Wearables Developer Center (vazio = deixa o do autor)
+        default: ""
+      client_token:
+        description: ClientToken da app Meta (vazio = deixa o do autor)
+        default: ""
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      BUNDLE_ID: ${{ inputs.bundle_id }}
+      TEAM_ID: ${{ inputs.team_id }}
+      META_APP_ID: ${{ inputs.meta_app_id }}
+      CLIENT_TOKEN: ${{ inputs.client_token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Escolher o Xcode mais recente
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Pôr os IDs da Meta no Info.plist
+        working-directory: ClaudeVision/ios
+        run: |
+          P=ClaudeVision/Info.plist
+          [ -n "$META_APP_ID" ] && /usr/libexec/PlistBuddy -c "Set :MWDAT:MetaAppID $META_APP_ID" "$P"
+          [ -n "$CLIENT_TOKEN" ] && /usr/libexec/PlistBuddy -c "Set :MWDAT:ClientToken $CLIENT_TOKEN" "$P"
+          /usr/libexec/PlistBuddy -c "Print :MWDAT:MetaAppID" "$P"
+
+      - name: Compilar
+        working-directory: ClaudeVision/ios
+        run: |
+          EXTRA=()
+          [ -n "$TEAM_ID" ] && EXTRA+=("DEVELOPMENT_TEAM=$TEAM_ID")
+          xcodebuild -project ClaudeVision.xcodeproj -scheme ClaudeVision \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" "${EXTRA[@]}" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Empacotar .ipa
+        working-directory: ClaudeVision/ios
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/ClaudeVision.app Payload/
+          zip -qry VisionClaude.ipa Payload
+          ls -la VisionClaude.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VisionClaude-ipa
+          path: ClaudeVision/ios/VisionClaude.ipa
+          retention-days: 14
