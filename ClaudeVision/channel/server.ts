@@ -284,7 +284,7 @@ function mime(ext: string) {
 
 Bun.serve({
   port: PORT,
-  hostname: '0.0.0.0',  // allow LAN connections from phone
+  hostname: process.env.VISIONCLAUDE_HOST ?? '127.0.0.1',  // e.g. the Tailscale IP; never 0.0.0.0 on shared Wi-Fi
   async fetch(req, server) {
     const url = new URL(req.url)
 
@@ -320,8 +320,9 @@ Bun.serve({
 
     // ── Token endpoint (localhost only — so user can grab it) ────────
     if (url.pathname === '/token') {
-      const reqHost = req.headers.get('host') ?? ''
-      const isLocal = reqHost.startsWith('localhost') || reqHost.startsWith('127.0.0.1')
+      // the Host header is client-controlled; trust the socket address instead
+      const addr = server.requestIP(req)?.address ?? ''
+      const isLocal = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(addr)
       if (!isLocal) {
         return Response.json({ error: 'token only available from localhost' }, { status: 403 })
       }
@@ -402,7 +403,7 @@ Bun.serve({
         }
         // Support both phone numbers and email addresses (Apple ID)
         const recipient = body.phone.includes('@')
-          ? body.phone.trim()  // email — use as-is
+          ? body.phone.trim().replace(/[\\"]/g, '')  // email — strip AppleScript string breakers
           : body.phone.replace(/[^0-9+]/g, '')  // phone — strip non-numeric
         const msg = body.message.replace(/\\/g, '\\\\').replace(/"/g, '\\"') // escape for AppleScript
         const script = `
