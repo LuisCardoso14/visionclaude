@@ -129,7 +129,7 @@ class SpeechManager: NSObject, ObservableObject {
     @Published var isSpeaking: Bool = false
 
     // STT
-    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "pt-PT"))
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private let audioEngine = AVAudioEngine()
@@ -143,7 +143,7 @@ class SpeechManager: NSObject, ObservableObject {
 
     // Pause detection
     private var silenceTimer: Timer?
-    private var pauseThreshold: TimeInterval = 1.5
+    private var pauseThreshold: TimeInterval = 1.0
     var onSpeechPause: ((String) -> Void)?
     var onSpeechFinished: (() -> Void)?
 
@@ -348,13 +348,13 @@ class SpeechManager: NSObject, ObservableObject {
 
     private func speakWithApple(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        utterance.voice = AVSpeechSynthesisVoice(language: "pt-PT")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
 
-        if let premiumVoice = AVSpeechSynthesisVoice.speechVoices().first(where: {
-            $0.language == "en-US" && $0.quality == .enhanced
-        }) {
-            utterance.voice = premiumVoice
+        let ptVoices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "pt-PT" }
+        if let bestVoice = ptVoices.first(where: { $0.quality == .premium })
+            ?? ptVoices.first(where: { $0.quality == .enhanced }) {
+            utterance.voice = bestVoice
         }
 
         appleSynthesizer.speak(utterance)

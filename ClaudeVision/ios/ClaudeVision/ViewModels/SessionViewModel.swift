@@ -34,7 +34,7 @@ class SessionViewModel: ObservableObject {
     }
 
     // Frame sources
-    @Published var activeFrameSource: FrameSourceType = .iPhone {
+    @Published var activeFrameSource: FrameSourceType = .rayBan {
         didSet { switchFrameSource() }
     }
     @Published var frameSourceStatus: FrameSourceStatus = .disconnected
