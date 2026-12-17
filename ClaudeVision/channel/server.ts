@@ -21,7 +21,7 @@ import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
-import { readFileSync, writeFileSync, mkdirSync, statSync, copyFileSync, existsSync } from 'fs'
+import { readFileSync, writeFileSync, mkdirSync, statSync, copyFileSync, existsSync, readdirSync } from 'fs'
 import { homedir, networkInterfaces } from 'os'
 import { join, extname, basename } from 'path'
 import type { ServerWebSocket } from 'bun'
@@ -167,8 +167,9 @@ const mcp = new Server(
       'Keep replies concise (1-3 sentences) for voice responses unless asked for detail.',
       '',
       'You are also the owner\'s porteiro on this Mac: the remote entry point to open projects and talk to running sessions.',
-      '- To open a project, run: /usr/bin/python3 ~/.claude/skills/projeto/scripts/abrir-bg.py <name> -- <request>. Give back the job link and id.',
-      '- To see or message running sessions, use ListAgents and SendMessage.',
+      '- To see running sessions, call list_sessions (read-only).',
+      '- To open a project, call open_project. First call it without confirmado: it returns a preview. Say the preview to the owner and wait for "sim". Only then call it again with confirmado=true. Give back the job link and id.',
+      '- To message a running session, load SendMessage with ToolSearch if it is not loaded, and show the owner the session name and the exact text first. Send only after "sim".',
       '- Before anything destructive, paid, a deploy, or an approval of a permission, say what will happen and wait for an explicit "sim" first.',
       '- Never answer folder-trust prompts for the owner, and never edit ~/.claude.json.',
       '- Speak Portuguese (Portugal). Read links by name, not as raw URLs.',
@@ -176,6 +177,40 @@ const mcp = new Server(
     ].join('\n'),
   },
 )
+
+// ── Porteiro: sessões e projetos ────────────────────────────────────────────
+const SESSIONS_DIR = join(homedir(), '.claude', 'sessions')
+const ABRIR_BG = join(homedir(), '.claude', 'skills', 'projeto', 'scripts', 'abrir-bg.py')
+
+function listSessions(): string {
+  let files: string[]
+  try { files = readdirSync(SESSIONS_DIR).filter(f => f.endsWith('.json')) } catch { return 'Não encontrei a pasta de sessões.' }
+  const rows: string[] = []
+  for (const f of files) {
+    try {
+      const d = JSON.parse(readFileSync(join(SESSIONS_DIR, f), 'utf8')) as Record<string, unknown>
+      try { process.kill(Number(d.pid), 0) } catch (e) {
+        if ((e as { code?: string }).code !== 'EPERM') continue
+      }
+      rows.push(`- ${d.name ?? '(sem nome)'} | ${d.status ?? '?'} | ${d.kind ?? '?'} | ${d.cwd ?? '?'} | job ${d.jobId ?? '-'}`)
+    } catch {}
+  }
+  return rows.length ? `${rows.length} sessões ativas:\n${rows.join('\n')}` : 'Não há sessões ativas.'
+}
+
+async function openProject(name: string, prompt: string | undefined, confirmado: boolean): Promise<string> {
+  const nome = name.trim()
+  if (!nome || nome.startsWith('-')) return 'Nome de projeto inválido.'
+  const pedido = prompt?.trim() ?? ''
+  const preview = `Vou abrir o projeto "${nome}" numa sessão de fundo${pedido ? ` com o pedido: "${pedido}"` : ''}.`
+  if (!confirmado) return `${preview} Confirma com "sim" para avançar.`
+  const args = ['/usr/bin/python3', ABRIR_BG, nome]
+  if (pedido) args.push('--', pedido)
+  const proc = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe' })
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+  const code = await proc.exited
+  return code === 0 ? out.trim() || 'Projeto aberto.' : `Falhou (código ${code}): ${(err || out).trim()}`
+}
 
 // ── Tools: reply + reply_with_voice ─────────────────────────────────────────
 mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -203,6 +238,24 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
           text: { type: 'string' },
         },
         required: ['message_id', 'text'],
+      },
+    },
+    {
+      name: 'list_sessions',
+      description: 'List the Claude Code sessions running on this Mac (read-only): name, state, kind, folder and job id.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'open_project',
+      description: 'Open a project in a background session on this Mac. Without confirmado it only returns a preview; call again with confirmado=true only after the owner says "sim".',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Project name, as the abrir-bg.py script expects it' },
+          prompt: { type: 'string', description: 'Optional first request for the session' },
+          confirmado: { type: 'boolean', description: 'true only after the owner confirmed with "sim"' },
+        },
+        required: ['name'],
       },
     },
   ],
@@ -239,6 +292,14 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
       case 'edit_message': {
         broadcast({ type: 'reply', id: args.message_id as string, text: args.text as string })
         return { content: [{ type: 'text', text: 'ok' }] }
+      }
+
+      case 'list_sessions':
+        return { content: [{ type: 'text', text: listSessions() }] }
+
+      case 'open_project': {
+        const text = await openProject(String(args.name ?? ''), args.prompt as string | undefined, args.confirmado === true)
+        return { content: [{ type: 'text', text }] }
       }
 
       default:
