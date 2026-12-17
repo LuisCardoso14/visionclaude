@@ -31,6 +31,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     private var frameToken: AnyListenerToken?
     private var errorToken: AnyListenerToken?
     private var deviceMonitorTask: Task<Void, Never>?
+    private var connectTimeoutTask: Task<Void, Never>?
     private var registrationTask: Task<Void, Never>?
 
     private var frameInterval: TimeInterval = 1.0
@@ -120,6 +121,13 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
 
         connectionStatus = .connecting
         print("[RayBan] Starting stream session...")
+
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard !Task.isCancelled, case .connecting = self.connectionStatus, !self.hasActiveDevice else { return }
+            self.connectionStatus = .error("Óculos não encontrados. Confirma que estão ligados e emparelhados, e que a Meta AI tem o modo de programação ativo.")
+        }
 
         let wearables = Wearables.shared
         let selector = AutoDeviceSelector(wearables: wearables)
@@ -249,6 +257,8 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         errorToken = nil
         deviceMonitorTask?.cancel()
         deviceMonitorTask = nil
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = nil
         streamSession = nil
         deviceSelector = nil
         isRunning = false
